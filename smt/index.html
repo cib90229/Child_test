@@ -30,19 +30,24 @@ nav button[aria-current=true]{border-top-color:var(--ac);font-weight:700}
 .item b:nth-child(2){font-size:19px;text-align:right}
 dialog{border:0;border-radius:12px;background:var(--bg);color:var(--ink);width:min(94vw,560px);max-height:88vh;overflow:auto;padding:16px}dialog::backdrop{background:#000a}
 .f{display:grid;grid-template-columns:1fr 128px;gap:8px;align-items:center;margin:6px 0;overflow-wrap:anywhere}
-[hidden]{display:none!important}
+.pickl{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:end;margin-bottom:10px}.fn{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;color:var(--ink);font-size:16px}
+.cur{outline:3px solid var(--ink)}[hidden]{display:none!important}
 </style></head><body><main>
 <section id="t-scan"><h1>SMT 點料</h1>
+<div class="pickl"><label>加入到這份清單<select id="ls1" class="ls"></select></label><button class="newl">新清單</button></div>
 <div id="cam"><video id="v" playsinline muted></video><i></i><button id="start">開啟鏡頭</button></div>
 <p id="msg" role="status">把二維碼放進框內，讀到就會自動記錄</p>
 <div id="last"></div>
 <div class="row"><button id="torch" hidden>補光燈</button><button id="stop" hidden>關閉鏡頭</button><button id="hand">手動輸入</button><button id="pick">選圖片辨識</button></div>
 <input type="file" id="file" accept="image/*" hidden></section>
-<section id="t-list" hidden><h1>明細 <span id="n1"></span></h1><input id="q" placeholder="搜尋料號、備註、序號" aria-label="搜尋"><div id="list" class="card" style="padding:0"></div></section>
-<section id="t-sum" hidden><h1>依料號加總</h1><div id="sum" class="card" style="padding:0"></div>
-<h2>匯出 CSV</h2><p id="exinfo"></p><button class="main" id="exp" style="width:100%">匯出未匯出的料卷</button>
-<p class="dim">存到 OneDrive 的固定資料夾。每批一個檔，同一卷不會重複匯出到不同檔案。</p><div id="batches"></div>
-<h2>開始新的點料</h2><button class="del" id="clear" style="width:100%">清除這支手機上的全部紀錄</button></section>
+<section id="t-list" hidden><h1>明細 <span id="n1"></span></h1><label>清單<select id="ls2" class="ls"></select></label><p></p><input id="q" placeholder="搜尋料號、備註、序號" aria-label="搜尋"><div id="list" class="card" style="padding:0"></div></section>
+<section id="t-sum" hidden><h1>彙總匯出</h1><label>清單<select id="ls3" class="ls"></select></label>
+<div id="sum" class="card" style="padding:0"></div>
+<h2>匯出這份清單</h2><label>檔名<span class="fn"><input id="fn" autocapitalize="off" autocomplete="off"><b>.csv</b></span></label><p id="exinfo" role="status"></p>
+<button class="main" id="exp" style="width:100%">匯出 CSV</button>
+<p class="dim">每次都匯出整份清單。之後再加料卷，用同一個檔名重新匯出，存檔時選「取代」舊檔。</p>
+<h2>全部清單</h2><div id="alll"></div>
+<div class="row"><button class="newl">新清單</button><button id="imp">匯入 CSV 繼續掃</button></div><input type="file" id="impf" accept=".csv,text/csv,text/comma-separated-values,application/vnd.ms-excel" hidden></section>
 <section id="t-set" hidden><h1>設定</h1><div class="card"><label style="display:flex;gap:10px;align-items:center;font-size:16px;color:inherit"><input type="checkbox" id="oned" style="width:24px;min-height:24px">也讀一維條碼</label><p class="dim">一維條碼一條通常只有一個欄位，label 上有二維碼時建議關閉，避免誤讀。</p></div>
 <h2>拆解規則</h2><p class="dim">掃到不認得的格式時會自動詢問，指定一次後就記住。</p><div id="rules"></div></section>
 </main>
@@ -56,10 +61,21 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
 const $=i=>document.getElementById(i),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const KEY='smt-reel-v1',FN={'':'不使用',pn:'料號',qty:'數量',unit:'單位',vendor:'廠商代碼',dc:'D/C',lot:'Lot No.',sn:'唯一序號'};
 const DELTA={id:'builtin',name:'廠內 label（{ 分隔，9 欄）',sep:'{',n:9,map:['pn','qty','unit','vendor','dc','','','','sn']};
-let S={recs:[],rules:[DELTA],oned:false};
+let S={recs:[],rules:[DELTA],oned:false,lists:[],cur:''};
 try{const o=JSON.parse(localStorage.getItem(KEY));if(o?.recs)S=Object.assign(S,o)}catch{}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch{say('手機儲存失敗，請立刻匯出','bad')}};
 const p2=n=>String(n).padStart(2,'0'),now=()=>{const d=new Date;return`${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`};
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+/* 清單：一份清單 = 一個 CSV */
+const safe=n=>String(n).replace(/\.csv$/i,'').replace(/[\\/:*?"<>|#%\x00-\x1f]/g,'_').trim().replace(/^\.+|\.+$/g,'').slice(0,80);
+const same=(a,b)=>a.toLowerCase()===b.toLowerCase(),byName=n=>S.lists.find(l=>same(l.name,n));
+const free=n=>{let k=n,i=2;while(byName(k))k=n+'_'+i++;return k};
+const defName=()=>free('點料_'+now().slice(0,10).replace(/-/g,''));
+const mk=(name,exp='')=>{const l={id:uid(),name,exp,dirty:false};S.lists.push(l);return l};
+const cur=()=>S.lists.find(l=>l.id===S.cur),of=id=>S.recs.filter(r=>r.list===id),touch=id=>{const l=S.lists.find(l=>l.id===id);if(l)l.dirty=true};
+/* 第一版的紀錄搬進清單 */
+for(const r of S.recs)if(!S.lists.some(l=>l.id===r.list)){const n=r.batch?safe(r.batch):'';let l=n?byName(n):S.lists.find(l=>l.old);if(!l){l=mk(n||defName(),n?r.t:'');if(!n)l.old=l.dirty=true}r.list=l.id;delete r.batch}
+if(!S.lists.length)mk(defName());if(!cur())S.cur=S.lists.at(-1).id;
 const fmt=n=>Number(n).toLocaleString('en-US');
 const num=s=>{s=String(s??'').trim().replace(/,/g,'');return/^\d+(\.\d+)?$/.test(s)?Number(s):null};
 const say=(t,c='')=>{$('msg').textContent=t;$('msg').className=c};
@@ -85,14 +101,19 @@ function parse(raw){
 /* 記錄 */
 let lastId=null;
 function add(o,raw,force){
-  const dup=S.recs.find(r=>o.sn?r.sn===o.sn&&r.pn===o.pn:raw&&r.raw===raw);
-  if(dup&&!force){lastId=dup.id;beep(0);draw();
+  const nr=x=>String(x).replace(/[\x00-\x1f]/g,' ').trim(),L=cur();
+  const hit=r=>o.sn?r.sn===o.sn&&r.pn===o.pn:raw&&r.list===S.cur&&nr(r.raw)===nr(raw);
+  const dup=of(S.cur).find(hit)||S.recs.find(hit);
+  if(dup&&!force){beep(0);
+    if(dup.list!==S.cur){const from=S.lists.find(l=>l.id===dup.list);say('這一卷已經在另一份清單','bad');
+      ask(`<h2>已在「${esc(from.name)}」</h2><p>${esc(dup.pn)}，數量 ${fmt(dup.qty)}。同一卷放在兩份清單會重複計算。</p><div class="row"><button data-x="no">留在原清單</button><button class="main" data-x="mv">移到「${esc(L.name)}」</button></div>`,x=>{if(x==='mv'){touch(dup.list);dup.list=S.cur;touch(S.cur);lastId=dup.id;save();draw();say('已移到「'+L.name+'」','ok')}return true});return}
+    lastId=dup.id;draw();
     if(o.sn)say('這一卷已經掃過，沒有重複計入','bad');
     else{say('內容和已掃過的料卷相同','bad');ask(`<h2>可能重複</h2><p>${esc(o.pn)}，label 沒有唯一序號，無法判斷是不是同一卷。</p><div class="row"><button data-x="no">同一卷，略過</button><button class="main" data-x="yes">不同卷，加入</button></div>`,x=>{if(x==='yes')add(o,raw,1)})}
     return}
   if(o.qty==null){ask(`<h2>${esc(o.pn)}</h2><label>數量<input id="aq" inputmode="numeric"></label><div class="row"><button data-x="no">取消</button><button class="main" data-x="ok">加入</button></div>`,x=>{if(x!=='ok')return true;const q=num($('aq').value);if(q===null)return false;setTimeout(()=>add({...o,qty:q},raw,1));return true});return}
-  const r={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),t:now(),pn:o.pn,lq:o.qty,qty:o.qty,unit:o.unit||'',vendor:o.vendor||'',dc:o.dc||'',lot:o.lot||'',sn:o.sn||'',note:o.note||'',raw:raw||'',batch:''};
-  S.recs.push(r);lastId=r.id;save();beep(1);say('已記錄第 '+S.recs.length+' 卷','ok');$('cam').classList.add('hit');setTimeout(()=>$('cam').classList.remove('hit'),350);draw()}
+  const r={id:uid(),list:S.cur,t:now(),pn:o.pn,lq:o.qty,qty:o.qty,unit:o.unit||'',vendor:o.vendor||'',dc:o.dc||'',lot:o.lot||'',sn:o.sn||'',note:o.note||'',raw:raw||''};
+  S.recs.push(r);touch(S.cur);lastId=r.id;save();beep(1);say('已加入「'+L.name+'」，第 '+of(S.cur).length+' 卷','ok');$('cam').classList.add('hit');setTimeout(()=>$('cam').classList.remove('hit'),350);draw()}
 function got(raw){const o=parse(raw);o?add(o,raw):teach(raw)}
 
 /* 對話框：cb 回傳 false 代表不關閉 */
@@ -118,55 +139,79 @@ function teach(raw){beep(0);const t=clean(raw),sep=SEPS.find(s=>t.includes(s))||
 
 function edit(id){const r=S.recs.find(x=>x.id===id);if(!r)return;
   const F=[['pn','料號'],['qty','實際數量'],['dc','D/C'],['lot','Lot No.'],['note','備註']];
-  ask(`<h2>修改料卷</h2><p class="dim">label 數量 ${fmt(r.lq)}，${esc(r.t)}${r.batch?'，已匯出過，修改後請重新匯出該批':''}</p>${F.map(([k,l])=>`<label>${l}<input id="e-${k}" value="${esc(r[k])}"${k==='qty'?' inputmode="numeric"':''}></label>`).join('')}
-  ${r.sn?`<p class="dim">序號 ${esc(r.sn)}</p>`:''}<p id="te" style="color:var(--ac)"></p><div class="row"><button class="del" data-x="del">刪除</button><button data-x="no">取消</button><button class="main" data-x="ok">儲存</button></div>`,x=>{
-    if(x==='del'){S.recs=S.recs.filter(y=>y!==r);save();draw();say('已刪除 '+r.pn);return true}
+  ask(`<h2>修改料卷</h2><p class="dim">label 數量 ${fmt(r.lq)}，${esc(r.t)}</p>${F.map(([k,l])=>`<label>${l}<input id="e-${k}" value="${esc(r[k])}"${k==='qty'?' inputmode="numeric"':''}></label>`).join('')}
+  <label>清單<select id="e-list">${opts(r.list)}</select></label>${r.sn?`<p class="dim">序號 ${esc(r.sn)}</p>`:''}<p id="te" style="color:var(--ac)"></p><div class="row"><button class="del" data-x="del">刪除</button><button data-x="no">取消</button><button class="main" data-x="ok">儲存</button></div>`,x=>{
+    if(x==='del'){S.recs=S.recs.filter(y=>y!==r);touch(r.list);save();draw();say('已刪除 '+r.pn);return true}
     if(x==='ok'){const q=num($('e-qty').value),pn=$('e-pn').value.trim();if(q===null||!pn){$('te').textContent='請填料號，數量要是數字';return false}
-      for(const[k]of F)r[k]=k==='qty'?q:$('e-'+k).value.trim();save();draw()}return true})}
+      for(const[k]of F)r[k]=k==='qty'?q:$('e-'+k).value.trim();touch(r.list);r.list=$('e-list').value;touch(r.list);save();draw()}return true})}
 
 $('hand').onclick=()=>ask(`<h2>手動輸入</h2><label>料號<input id="m-pn" autocapitalize="characters"></label><label>數量<input id="m-q" inputmode="numeric"></label><label>D/C<input id="m-dc"></label><label>備註<input id="m-n"></label><p id="te" style="color:var(--ac)"></p><div class="row"><button data-x="no">取消</button><button class="main" data-x="ok">加入</button></div>`,x=>{
   if(x!=='ok')return true;const pn=$('m-pn').value.trim(),qty=num($('m-q').value);if(!pn||qty===null){$('te').textContent='請填料號，數量要是數字';return false}
   add({pn,qty,dc:$('m-dc').value.trim(),note:$('m-n').value.trim()},'',1);return true});
 
 /* 畫面 */
-const item=r=>`<button class="item" data-e="${r.id}"><b>${esc(r.pn)}</b><b>${fmt(r.qty)}</b><span class="dim">${esc([r.dc&&'D/C '+r.dc,r.lot&&'Lot '+r.lot,r.note].filter(Boolean).join('，'))||'點一下可修改'}</span><span class="dim">${r.qty!==r.lq?'label '+fmt(r.lq):r.batch?'已匯出':''}</span></button>`;
+const opts=id=>S.lists.map(l=>`<option value="${l.id}"${l.id===id?' selected':''}>${esc(l.name)}（${of(l.id).length} 卷）</option>`).join('');
+const item=r=>`<button class="item" data-e="${r.id}"><b>${esc(r.pn)}</b><b>${fmt(r.qty)}</b><span class="dim">${esc([r.dc&&'D/C '+r.dc,r.lot&&'Lot '+r.lot,r.note].filter(Boolean).join('，'))||'點一下可修改'}</span><span class="dim">${r.qty!==r.lq?'label '+fmt(r.lq):''}</span></button>`;
 function draw(){
-  const l=S.recs.find(r=>r.id===lastId);
+  const l=S.recs.find(r=>r.id===lastId&&r.list===S.cur);
   $('last').innerHTML=l?`<div class="card"><div class="pn">${esc(l.pn)}</div><p class="dim">${esc([l.dc&&'D/C '+l.dc,l.vendor&&'廠商 '+l.vendor,l.sn&&'序號 '+l.sn].filter(Boolean).join('，'))}</p>
    <div class="two"><label>實際數量（label ${fmt(l.lq)}）<input class="big" id="lq" inputmode="numeric" value="${l.qty}"></label><label>備註<input id="ln" value="${esc(l.note)}"></label></div><div class="row"><button class="del" id="ld">刪除這卷</button></div></div>`:'';
-  if(l){$('lq').onchange=e=>{const q=num(e.target.value);if(q===null){e.target.value=l.qty;say('數量要是數字','bad');return}l.qty=q;save();lists();say('數量已改為 '+fmt(q),'ok')};
-    $('ln').onchange=e=>{l.note=e.target.value.trim();save();lists()};
-    $('ld').onclick=()=>{S.recs=S.recs.filter(r=>r!==l);lastId=null;save();draw();say('已刪除 '+l.pn)}}
+  if(l){$('lq').onchange=e=>{const q=num(e.target.value);if(q===null){e.target.value=l.qty;say('數量要是數字','bad');return}l.qty=q;touch(l.list);save();lists();say('數量已改為 '+fmt(q),'ok')};
+    $('ln').onchange=e=>{l.note=e.target.value.trim();touch(l.list);save();lists()};
+    $('ld').onclick=()=>{S.recs=S.recs.filter(r=>r!==l);touch(l.list);lastId=null;save();draw();say('已刪除 '+l.pn)}}
   lists()}
 function lists(){
-  $('n1').textContent=S.recs.length+' 卷';const q=$('q').value.trim().toLowerCase();
-  const L=S.recs.filter(r=>!q||[r.pn,r.note,r.sn,r.lot,r.dc].join(' ').toLowerCase().includes(q)).reverse();
+  const C=cur(),RR=of(C.id);for(const e of document.querySelectorAll('.ls'))e.innerHTML=opts(C.id);
+  $('n1').textContent=RR.length+' 卷';const q=$('q').value.trim().toLowerCase();
+  const L=RR.filter(r=>!q||[r.pn,r.note,r.sn,r.lot,r.dc].join(' ').toLowerCase().includes(q)).reverse();
   $('list').innerHTML=L.map(item).join('')||'<p style="padding:12px">沒有料卷</p>';
-  const m=new Map;for(const r of S.recs){const k=r.pn,o=m.get(k)||{n:0,q:0};o.n++;o.q+=r.qty;m.set(k,o)}
+  const m=new Map;for(const r of RR){const k=r.pn,o=m.get(k)||{n:0,q:0};o.n++;o.q+=r.qty;m.set(k,o)}
   $('sum').innerHTML=[...m].sort((a,b)=>a[0].localeCompare(b[0])).map(([k,o])=>`<div class="item"><b>${esc(k)}</b><b>${fmt(o.q)}</b><span class="dim">${o.n} 卷</span></div>`).join('')||'<p style="padding:12px">還沒有掃描資料</p>';
-  const u=S.recs.filter(r=>!r.batch).length;$('exinfo').textContent=u?`有 ${u} 卷還沒匯出`:'目前沒有未匯出的料卷';$('exp').disabled=!u;
-  const b=[...new Set(S.recs.map(r=>r.batch).filter(Boolean))].reverse();
-  $('batches').innerHTML=b.map(x=>`<div class="card"><b>${esc(x)}</b><p class="dim">${S.recs.filter(r=>r.batch===x).length} 卷</p><button data-b="${esc(x)}">重新匯出（請覆蓋同名舊檔）</button></div>`).join('');
+  const st=l=>l.dirty?(l.exp?'匯出後有變更':'還沒匯出'):l.exp?'已匯出 '+l.exp.slice(5,16):'空的';
+  if(document.activeElement!==$('fn'))$('fn').value=C.name;$('exinfo').textContent=`${RR.length} 卷，${st(C)}`;$('exinfo').style.color='';$('exp').disabled=!RR.length;
+  $('alll').innerHTML=[...S.lists].reverse().map(l=>`<div class="card${l===C?' cur':''}"><b>${esc(l.name)}</b><p class="dim">${of(l.id).length} 卷，${st(l)}</p><div class="row"><button data-u="${l.id}"${l===C?' disabled':''}>${l===C?'使用中':'選這份'}</button><button class="del" data-d="${l.id}">刪除</button></div></div>`).join('');
   $('oned').checked=S.oned;
   $('rules').innerHTML=S.rules.map(r=>`<div class="card"><b>${esc(r.name)}</b><p class="dim">${r.map.map((k,i)=>k?`第 ${i+1} 段 ${FN[k]}`:'').filter(Boolean).join('、')}</p>${r.id==='builtin'?'':`<button class="del" data-r="${r.id}">刪除規則</button>`}</div>`).join('')}
-document.addEventListener('click',e=>{const d=e.target.closest('[data-e],[data-b],[data-r],[data-t]')?.dataset;if(!d)return;
-  if(d.e)edit(d.e);if(d.b)out(d.b);if(d.r){S.rules=S.rules.filter(r=>r.id!==d.r);save();draw()}if(d.t)tab(d.t)});
+document.addEventListener('click',e=>{const d=e.target.closest('[data-e],[data-u],[data-d],[data-r],[data-t]')?.dataset;if(!d)return;
+  if(d.e)edit(d.e);if(d.u)use(d.u);if(d.d)delList(d.d);if(d.r){S.rules=S.rules.filter(r=>r.id!==d.r);save();draw()}if(d.t)tab(d.t)});
 function tab(t){for(const b of document.querySelectorAll('nav button')){const on=b.dataset.t===t;b.setAttribute('aria-current',on);$('t-'+b.dataset.t).hidden=!on}if(t!=='scan')stop();scrollTo(0,0)}
+function use(id){S.cur=id;lastId=null;save();draw();say('掃到的料卷會加入「'+cur().name+'」')}
+for(const e of document.querySelectorAll('.ls'))e.onchange=()=>use(e.value);
+for(const b of document.querySelectorAll('.newl'))b.onclick=()=>ask(`<h2>新清單</h2><label>名稱（也是 CSV 檔名）<input id="nl" value="${esc(defName())}" autocapitalize="off"></label><p id="te" style="color:var(--ac)"></p><div class="row"><button data-x="no">取消</button><button class="main" data-x="ok">建立</button></div>`,x=>{
+  if(x!=='ok')return true;const n=safe($('nl').value);if(!n||byName(n)){$('te').textContent=n?'已經有同名的清單':'請輸入名稱';return false}use(mk(n).id);return true});
+function delList(id){const l=S.lists.find(l=>l.id===id),n=of(id).length;ask(`<h2>刪除「${esc(l.name)}」？</h2><p>${n&&l.dirty?'<b style="color:var(--ac)">這份清單有還沒匯出的內容。</b>':''}手機上的 ${n} 卷會一起刪除，無法復原。已存到 OneDrive 的 CSV 不受影響。</p><div class="row"><button data-x="no">取消</button><button class="del" data-x="ok">刪除</button></div>`,x=>{if(x==='ok'){S.recs=S.recs.filter(r=>r.list!==id);S.lists=S.lists.filter(y=>y!==l);if(!S.lists.length)mk(defName());if(!cur())S.cur=S.lists.at(-1).id;lastId=null;save();draw();say('已刪除「'+l.name+'」')}return true})}
 $('q').oninput=lists;$('oned').onchange=e=>{S.oned=e.target.checked;save()};
 
 /* 匯出 */
 const COL=[['t','掃描時間'],['pn','料號'],['qty','實際數量'],['lq','label數量'],['unit','單位'],['vendor','廠商代碼'],['dc','D/C'],['lot','Lot No.'],['sn','序號'],['note','備註'],['raw','原始內容']];
 const csv=R=>'\ufeff'+[COL.map(c=>c[1]),...R.map(r=>COL.map(c=>r[c[0]]))].map(a=>a.map(v=>'"'+String(v??'').replace(/[\x00-\x1f]/g,' ').replace(/"/g,'""')+'"').join(',')).join('\r\n')+'\r\n';
-async function out(name){
-  const fresh=!name,R=S.recs.filter(r=>fresh?!r.batch:r.batch===name);if(!R.length)return;
-  if(fresh)name='SMT_reel_'+now().replace(/[-:]/g,'').replace(' ','_')+'.csv';
-  const f=new File([csv(R)],name,{type:'text/csv'});
-  const touch=matchMedia('(pointer:coarse)').matches;
-  if(touch&&navigator.canShare?.({files:[f]})){try{await navigator.share({files:[f]})}catch(e){if(e.name==='AbortError')return;dl(f)}}else dl(f);
-  if(fresh){for(const r of R)r.batch=name;save();draw()}}
+const rename=()=>{const l=cur(),n=safe($('fn').value),o=n&&byName(n),bad=!n?'請輸入檔名':o&&o!==l?'已經有同名的清單，請換一個檔名':'';
+  if(bad){$('exinfo').textContent=bad;$('exinfo').style.color='var(--ac)';return false}
+  if(n!==l.name){l.name=n;if(l.exp)l.dirty=true;save()}$('fn').value=n;return true};
+async function out(){if(!rename())return;
+  const l=cur(),R=of(l.id);if(!R.length)return;
+  const body=csv(R),f=new File([body],l.name+'.csv',{type:'text/csv'});
+  if(matchMedia('(pointer:coarse)').matches&&navigator.canShare?.({files:[f]})){try{await navigator.share({files:[f]})}catch(e){if(e.name==='AbortError'){lists();return}dl(f)}}else dl(f);
+  l.exp=now();l.dirty=csv(of(l.id))!==body;save();draw()}
+$('fn').onchange=()=>{if(rename())lists()};
+function rows(t){const R=[[]];let v='',q=false;t=t.replace(/^\ufeff/,'');for(let i=0;i<t.length;i++){const c=t[i];
+  if(q){if(c==='"'){if(t[i+1]==='"'){v+='"';i++}else q=false}else v+=c}
+  else if(c==='"')q=true;else if(c===','){R.at(-1).push(v);v=''}else if(c==='\n'){R.at(-1).push(v);v='';R.push([])}else if(c!=='\r')v+=c}
+  R.at(-1).push(v);return R.filter(a=>a.some(x=>x.trim()))}
+$('imp').onclick=()=>$('impf').click();
+$('impf').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const info=(h,p)=>ask(`<h2>${h}</h2><p>${p}</p><div class="row"><button data-x="no">關閉</button></div>`,()=>true);
+  let T;try{T=rows(await f.text())}catch{info('無法讀取檔案','請重新選擇。');return}
+  const H=(T.shift()||[]).map(x=>x.trim()),ix=COL.map(c=>H.indexOf(c[1]));
+  if(ix[1]<0||ix[2]<0){info('不是點料工具的 CSV','檔案裡要有「料號」和「實際數量」欄位，請選這個工具匯出的檔案。如果用 Excel 改過，請另存成「CSV UTF-8」。');return}
+  const R=[];let skip=0;for(const a of T){const o={};COL.forEach((c,i)=>o[c[0]]=(a[ix[i]]??'').trim());o.qty=num(o.qty);if(!o.pn||o.qty===null){skip++;continue}o.lq=num(o.lq)??o.qty;R.push(o)}
+  if(!R.length){info('沒有可匯入的料卷','檔案裡沒有有效的料號和數量。');return}
+  const n=safe(f.name)||defName(),old=byName(n);
+  const go=()=>{if(old)S.recs=S.recs.filter(r=>r.list!==old.id);const l=old||mk(n);l.exp=now();l.dirty=false;
+    let mv=0;for(const o of R){if(o.sn&&S.recs.some(r=>r.sn===o.sn&&r.pn===o.pn)){mv++;l.dirty=true;continue}S.recs.push({...o,id:uid(),list:l.id})}
+    use(l.id);setTimeout(()=>info('匯入完成',`「${esc(n)}」已加入 ${R.length-mv} 卷，接下來掃到的會加到這份清單。${mv?`<br>${mv} 卷重複，已略過。`:''}${skip?`<br>${skip} 列缺少料號或數量，已略過。`:''}`));return true};
+  if(old&&of(old.id).length)ask(`<h2>已經有「${esc(n)}」</h2><p>手機上這份有 ${of(old.id).length} 卷，CSV 有 ${R.length} 卷。${old.dirty?'<b style="color:var(--ac)">手機上有還沒匯出的內容，取代後會消失。</b>':''}</p><div class="row"><button data-x="no">取消</button><button class="del" data-x="ok">用 CSV 取代</button></div>`,x=>x==='ok'?go():true);else go()};
 function dl(f){const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),6e4)}
 $('exp').onclick=()=>out();
-$('clear').onclick=()=>{const u=S.recs.filter(r=>!r.batch).length;ask(`<h2>清除全部 ${S.recs.length} 卷？</h2><p>${u?`<b style="color:var(--ac)">其中 ${u} 卷還沒匯出。</b>`:'全部都已匯出。'}清除後無法復原，拆解規則會保留。</p><div class="row"><button data-x="no">取消</button><button class="del" data-x="ok">清除</button></div>`,x=>{if(x==='ok'){S.recs=[];lastId=null;save();draw();say('已清除，可以開始新的點料')}return true})};
 
 /* 解碼：影像只在記憶體裡 */
 const bin=Uint8Array.from(atob($('wasm').textContent.trim()),c=>c.charCodeAt(0));$('wasm').remove();
