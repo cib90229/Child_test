@@ -47,7 +47,8 @@ dialog{border:0;border-radius:12px;background:var(--bg);color:var(--ink);width:m
 <button class="main" id="exp" style="width:100%">匯出 CSV</button>
 <p class="dim">每次都匯出整份清單。之後再加料卷，用同一個檔名重新匯出，存檔時選「取代」舊檔。</p>
 <h2>全部清單</h2><div id="alll"></div>
-<div class="row"><button class="newl">新清單</button><button id="imp">匯入 CSV 繼續掃</button></div><input type="file" id="impf" accept=".csv,text/csv,text/comma-separated-values,application/vnd.ms-excel" hidden></section>
+<div class="row"><button class="newl">新清單</button><button id="imp">匯入檔案</button></div><input type="file" id="impf" accept=".csv,.txt,.xlsx,text/csv,text/comma-separated-values,text/plain,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+<p class="dim">可選 OneDrive 裡的 CSV 或 Excel（.xlsx），加進現有清單或建立新清單。</p></section>
 <section id="t-set" hidden><h1>設定</h1><div class="card"><label style="display:flex;gap:10px;align-items:center;font-size:16px;color:inherit"><input type="checkbox" id="oned" style="width:24px;min-height:24px">也讀一維條碼</label><p class="dim">一維條碼一條通常只有一個欄位，label 上有二維碼時建議關閉，避免誤讀。</p></div>
 <h2>拆解規則</h2><p class="dim">掃到不認得的格式時會自動詢問，指定一次後就記住。</p><div id="rules"></div></section>
 </main>
@@ -194,22 +195,63 @@ async function out(){if(!rename())return;
   if(matchMedia('(pointer:coarse)').matches&&navigator.canShare?.({files:[f]})){try{await navigator.share({files:[f]})}catch(e){if(e.name==='AbortError'){lists();return}dl(f)}}else dl(f);
   l.exp=now();l.dirty=csv(of(l.id))!==body;save();draw()}
 $('fn').onchange=()=>{if(rename())lists()};
-function rows(t){const R=[[]];let v='',q=false;t=t.replace(/^\ufeff/,'');for(let i=0;i<t.length;i++){const c=t[i];
+function rows(t){const h=t.slice(0,2000),ct=c=>h.split(c).length,sep=['\t',';'].reduce((a,c)=>ct(c)>ct(a)?c:a,',');const R=[[]];let v='',q=false;t=t.replace(/^\ufeff/,'');for(let i=0;i<t.length;i++){const c=t[i];
   if(q){if(c==='"'){if(t[i+1]==='"'){v+='"';i++}else q=false}else v+=c}
-  else if(c==='"')q=true;else if(c===','){R.at(-1).push(v);v=''}else if(c==='\n'){R.at(-1).push(v);v='';R.push([])}else if(c!=='\r')v+=c}
+  else if(c==='"')q=true;else if(c===sep){R.at(-1).push(v);v=''}else if(c==='\n'){R.at(-1).push(v);v='';R.push([])}else if(c!=='\r')v+=c}
   R.at(-1).push(v);return R.filter(a=>a.some(x=>x.trim()))}
 $('imp').onclick=()=>$('impf').click();
-$('impf').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const info=(h,p)=>ask(`<h2>${h}</h2><p>${p}</p><div class="row"><button data-x="no">關閉</button></div>`,()=>true);
-  let T;try{T=rows(await f.text())}catch{info('無法讀取檔案','請重新選擇。');return}
-  const H=(T.shift()||[]).map(x=>x.trim()),ix=COL.map(c=>H.indexOf(c[1]));
-  if(ix[1]<0||ix[2]<0){info('不是點料工具的 CSV','檔案裡要有「料號」和「實際數量」欄位，請選這個工具匯出的檔案。如果用 Excel 改過，請另存成「CSV UTF-8」。');return}
-  const R=[];let skip=0;for(const a of T){const o={};COL.forEach((c,i)=>o[c[0]]=(a[ix[i]]??'').trim());o.qty=num(o.qty);if(!o.pn||o.qty===null){skip++;continue}o.lq=num(o.lq)??o.qty;R.push(o)}
-  if(!R.length){info('沒有可匯入的料卷','檔案裡沒有有效的料號和數量。');return}
-  const n=safe(f.name)||defName(),old=byName(n);
-  const go=()=>{if(old)S.recs=S.recs.filter(r=>r.list!==old.id);const l=old||mk(n);l.exp=now();l.dirty=false;
-    let mv=0;for(const o of R){if(o.sn&&S.recs.some(r=>r.sn===o.sn&&r.pn===o.pn)){mv++;l.dirty=true;continue}S.recs.push({...o,id:uid(),list:l.id})}
-    use(l.id);setTimeout(()=>info('匯入完成',`「${esc(n)}」已加入 ${R.length-mv} 卷，接下來掃到的會加到這份清單。${mv?`<br>${mv} 卷重複，已略過。`:''}${skip?`<br>${skip} 列缺少料號或數量，已略過。`:''}`));return true};
-  if(old&&of(old.id).length)ask(`<h2>已經有「${esc(n)}」</h2><p>手機上這份有 ${of(old.id).length} 卷，CSV 有 ${R.length} 卷。${old.dirty?'<b style="color:var(--ac)">手機上有還沒匯出的內容，取代後會消失。</b>':''}</p><div class="row"><button data-x="no">取消</button><button class="del" data-x="ok">用 CSV 取代</button></div>`,x=>x==='ok'?go():true);else go()};
+const info=(h,p)=>ask(`<h2>${h}</h2><p>${p}</p><div class="row"><button data-x="no">關閉</button></div>`,()=>true);
+const text=b=>{const u=new Uint8Array(b);if(u[0]===255&&u[1]===254)return new TextDecoder('utf-16le').decode(b);try{return new TextDecoder('utf-8',{fatal:true}).decode(b)}catch{return new TextDecoder('big5').decode(b)}};
+/* 讀 .xlsx：回傳 [{name,rows}] */
+async function xlsx(buf){
+  const d=new DataView(buf),u=new Uint8Array(buf),td=new TextDecoder;let e=u.length-22;while(e>=0&&d.getUint32(e,true)!==0x06054b50)e--;if(e<0)throw 0;
+  const Z={};for(let n=d.getUint16(e+10,true),p=d.getUint32(e+16,true);n--;){const nl=d.getUint16(p+28,true);Z[td.decode(u.subarray(p+46,p+46+nl))]={m:d.getUint16(p+10,true),c:d.getUint32(p+20,true),o:d.getUint32(p+42,true)};p+=46+nl+d.getUint16(p+30,true)+d.getUint16(p+32,true)}
+  const xml=async n=>{const z=Z[n];if(!z)return null;const a=z.o+30+d.getUint16(z.o+26,true)+d.getUint16(z.o+28,true),b=u.slice(a,a+z.c);
+    const t=z.m?await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text():td.decode(b);return new DOMParser().parseFromString(t,'application/xml')};
+  const T=(x,n)=>[...x.getElementsByTagNameNS('*',n)],str=x=>T(x,'t').filter(t=>t.parentNode.localName!=='rPh').map(t=>t.textContent).join('');
+  const ss=await xml('xl/sharedStrings.xml'),SS=ss?T(ss,'si').map(str):[],rel={};
+  for(const x of T(await xml('xl/_rels/workbook.xml.rels'),'Relationship')){const t=x.getAttribute('Target');rel[x.getAttribute('Id')]=t[0]==='/'?t.slice(1):'xl/'+t}
+  const out=[];for(const sh of T(await xml('xl/workbook.xml'),'sheet')){if(sh.getAttribute('state')&&sh.getAttribute('state')!=='visible')continue;
+    const x=await xml(rel[sh.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id')]);if(!x)continue;
+    const R=T(x,'row').map(w=>{const a=[];for(const c of T(w,'c')){const ref=c.getAttribute('r'),k=ref?[...ref.replace(/\d/g,'')].reduce((n,h)=>n*26+h.charCodeAt(0)-64,0)-1:a.length,t=c.getAttribute('t'),v=T(c,'v')[0]?.textContent??'';
+      a[k]=t==='s'?SS[v]??'':t==='inlineStr'?str(c):t==='str'||t==='e'||t==='b'||v===''?v:String(+(+v).toPrecision(15))}return Array.from(a,v=>v??'')}).filter(a=>a.some(v=>v.trim()));
+    if(R.length)out.push({name:sh.getAttribute('name'),rows:R})}
+  return out}
+$('impf').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+  let sh;try{const b=await f.arrayBuffer(),u=new Uint8Array(b);
+    if(u[0]===0xd0&&u[1]===0xcf){info('無法讀取這個 Excel','檔案可能有加密，或是舊版 .xls。請在電腦上另存成 .xlsx 或「CSV UTF-8」。');return}
+    sh=u[0]===0x50&&u[1]===0x4b?await xlsx(b):[{name:'',rows:rows(text(b))}]}catch(x){console.error(x);info('無法讀取檔案','請確認是 CSV 或 .xlsx，或在電腦上另存成「CSV UTF-8」再試。');return}
+  sh=sh.filter(x=>x.rows.length);if(!sh.length){info('檔案是空的','裡面沒有資料。');return}
+  if(sh.length>1)ask(`<h2>選擇工作表</h2>${sh.map((x,i)=>`<div class="row"><button data-x="${i}">${esc(x.name)}（${x.rows.length} 列）</button></div>`).join('')}<div class="row"><button data-x="no">取消</button></div>`,x=>{if(x!=='no')setTimeout(()=>cols(f.name,sh[x].rows));return true});
+  else cols(f.name,sh[0].rows)};
+const GUESS={pn:/^(料號|物料|品號|料件|part|p\/?n|item|material|component)/i,qty:/(實際數量|數量|用量|庫存|qty|quantity|q'ty)/i,dc:/^(d\/?c|date ?code|週期)/i,lot:/^(lot|批號)/i,note:/^(備註|說明|描述|品名|規格|note|remark|desc)/i};
+function cols(file,T){
+  let hi=T.slice(0,30).findIndex(a=>a.some(c=>GUESS.pn.test(c.trim()))&&a.some(c=>GUESS.qty.test(c.trim())));
+  const H=(hi<0?[]:T[hi]).map(x=>x.trim()),B=T.slice(hi+1);
+  if(COL.slice(0,4).every(c=>H.includes(c[1]))){place(file,B,Object.fromEntries(COL.map(c=>[c[0],H.indexOf(c[1])])),true);return}
+  const n=Math.max(...T.slice(0,200).map(a=>a.length)),F=[['pn','料號'],['qty','數量'],['dc','D/C'],['lot','Lot No.'],['note','備註']];
+  const o=k=>{const g=H.findIndex(c=>GUESS[k].test(c));return(k==='pn'||k==='qty'?'<option value="-1">請選擇</option>':'<option value="-1">沒有</option>')+Array.from({length:n},(_,i)=>{const ex=B.find(a=>a[i]?.trim())?.[i]||'';return ex||H[i]?`<option value="${i}"${i===g?' selected':''}>${esc((H[i]||'第 '+(i+1)+' 欄')+'：'+ex.slice(0,24))}</option>`:''}).join('')};
+  ask(`<h2>對應欄位</h2><p class="dim">「${esc(file)}」有 ${B.length} 列，請確認哪一欄是料號和數量。冒號後面是第一筆內容。</p>${F.map(([k,l])=>`<label>${l}<select id="c-${k}">${o(k)}</select></label>`).join('')}<p id="te" style="color:var(--ac)"></p><div class="row"><button data-x="no">取消</button><button class="main" data-x="ok">下一步</button></div>`,x=>{
+    if(x!=='ok')return true;const m={};for(const[k]of F)m[k]=+$('c-'+k).value;
+    if(m.pn<0||m.qty<0||m.pn===m.qty){$('te').textContent='請分別選出料號和數量的欄位';return false}
+    setTimeout(()=>place(file,B,m,false));return true})}
+function place(file,B,m,own){
+  const R=[];let skip=0;for(const a of B){const o={};for(const[k]of COL)o[k]=(a[m[k]??-1]??'').trim();o.qty=num(o.qty);if(!o.pn||o.qty===null){skip++;continue}o.lq=num(o.lq)??o.qty;o.src=file;R.push(o)}
+  if(!R.length){info('沒有可匯入的料卷','找不到有效的料號和數量，請檢查欄位是否選對。');return}
+  const n=safe(file.replace(/\.(xlsx|txt)$/i,''))||defName(),old=byName(n);let again=false;
+  ask(`<h2>加到哪一份清單？</h2><p>「${esc(file)}」共 ${R.length} 筆，數量合計 ${fmt(R.reduce((a,o)=>a+o.qty,0))}。${skip?`另有 ${skip} 列沒有料號或數量，會略過。`:''}</p><label>清單<select id="d-list">${S.lists.map(l=>`<option value="${l.id}"${l.id===S.cur?' selected':''}>加入「${esc(l.name)}」（${of(l.id).length} 卷）</option>`).join('')}${old?`<option value="*re">清空「${esc(n)}」，改用這個檔案</option>`:`<option value="*new">建立新清單「${esc(n)}」</option>`}</select></label><p id="te" style="color:var(--ac)"></p><div class="row"><button data-x="no">取消</button><button class="main" data-x="ok">加入</button></div>`,x=>{
+    if(x!=='ok')return true;const v=$('d-list').value,re=v==='*re';
+    let l=v==='*new'?null:re?old:S.lists.find(l=>l.id===v);
+    const warn=re&&old.dirty&&of(old.id).length?'這份清單有還沒匯出的內容，清空後會消失。再按一次「加入」確認。':l&&!re&&!own&&of(l.id).some(r=>r.src===file)?'這個檔名的檔案已經加進這份清單過，再加會重複計算。再按一次「加入」確認。':'';
+    if(warn&&again!==v){again=v;$('te').textContent=warn;return false}
+    if(re)S.recs=S.recs.filter(r=>r.list!==old.id);
+    const whole=re||!l;l??=mk(n);const before=of(l.id),k=r=>[r.t,r.pn,r.lq,r.raw.replace(/[\x00-\x1f]/g,' ').trim()].join('|'),K=new Set(before.map(k));
+    const sn=new Map(S.recs.filter(r=>r.sn).map(r=>[r.pn+'|'+r.sn,r.list]));let d1=0,d2=0,ok=0;
+    for(const o of R){const sk=o.pn+'|'+o.sn;if(o.sn&&sn.has(sk)){sn.get(sk)===l.id?d1++:d2++;continue}if(!o.sn&&o.t&&K.has(k(o))){d1++;continue}
+      const q={...o,t:o.t||now(),id:uid(),list:l.id};S.recs.push(q);if(q.sn)sn.set(sk,l.id);ok++}
+    if(whole&&own&&ok===R.length){l.exp=now();l.dirty=false}else if(ok)l.dirty=true;
+    use(l.id);setTimeout(()=>info('匯入完成',`已加入 ${ok} 筆到「${esc(l.name)}」，現在共 ${of(l.id).length} 筆。${d1?`<br>${d1} 筆原本就在這份清單，已略過。`:''}${d2?`<br>${d2} 筆序號已在其他清單，已略過，避免重複計算。`:''}${skip?`<br>${skip} 列沒有料號或數量，已略過。`:''}`));return true})}
+
 function dl(f){const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),6e4)}
 $('exp').onclick=()=>out();
 
